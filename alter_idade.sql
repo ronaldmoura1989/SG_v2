@@ -1,0 +1,1 @@
+ALTER TABLE esus_notifica ALTER COLUMN idade TYPE BIGINT;

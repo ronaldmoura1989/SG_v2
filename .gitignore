@@ -1,0 +1,10 @@
+# Virtual environment
+.venv
+.env
+
+# Python cache
+__pycache__
+
+# Log files
+etl_failures.log
+esus_etl.log

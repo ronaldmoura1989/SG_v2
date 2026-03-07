@@ -23,6 +23,10 @@ A comprehensive dashboard is available to visualize the progression of notificat
 
 **Access here:** [SG Dashboard](https://biohub.solutions/sg_dashboard/)
 
+An **interactive panel** built on top of this data is also publicly available, allowing deeper exploration through dynamic filters and visualizations:
+
+**🔗 [Interactive Dashboard — BioHub Solutions](https://biohub.solutions/interactive-dashboards/)**
+
 ## Technology Stack
 - **Language**: Python 3.9+
 - **Database**: PostgreSQL 12+ (Azure PostgreSQL supported)

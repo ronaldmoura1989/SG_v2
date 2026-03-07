@@ -8,14 +8,14 @@ The pipeline is built to handle:
 - **Massive datasets**: billions of records (2020-present).
 - **Network instability**: resilience against timeouts and connection drops.
 - **Incremental updates**: efficient fetching of only new data.
-- **Materialized Views**: pre-aggregated tables for high-performance dashboards.
+- **Aggregated Tables**: pre-aggregated physical tables incrementally updated for high-performance dashboards.
 
 ## Features
 - **Chunked Processing**: Splits large date ranges into manageable chunks (e.g., 7 or 30 days) to avoid API timeouts.
 - **Resilient Pagination**: Uses Elasticsearch Scroll API with retries.
 - **Incremental Loading**: Smartly detects the last processed date to fetch only new records.
 - **Upsert Logic**: Updates existing records if they change, preventing duplicates.
-- **Materialized Views**: Automatically maintains aggregated views (National, State, Municipality) for analytics.
+- **Incremental Aggregations**: Automatically maintains physical aggregated tables (National, State, Municipality) by deleting and inserting data ranges dynamically for blazing fast analytics.
 - **Timezone Awareness**: Properly handles UTC-3 (America/Sao_Paulo) timestamps.
 
 ## Dashboard Access
@@ -95,11 +95,12 @@ python3 main.py --update
 | Argument | Description |
 |----------|-------------|
 | `--populate` | Run full population mode (default). |
-| `--update` | Run incremental update mode. |
+| `--update` | Run incremental update mode. Incremental table aggregation is invoked over the fetch chunks. |
 | `--drop-table` | Drops the `esus_notifica` table before running. **Use with caution.** |
 | `--start-date` | Start date (YYYY-MM-DD). Overrides `.env`. |
 | `--end-date` | End date (YYYY-MM-DD). Overrides `.env`. |
 | `--chunk-days` | Number of days per request chunk. Smaller is safer. |
+| `--no-table-update` | Skip updating the physical aggregated tables. |
 
 ## Database Structure
 
@@ -121,25 +122,25 @@ Optimized for filtering and aggregation:
 - **`idx_esus_evolucao`**: For filtering deaths/recoveries.
 - **`idx_data_notificacao`**: For incremental update checks.
 
-### 3. Materialized Views
-Pre-aggregated tables used to power the dashboards with sub-second response times.
+### 3. Aggregated Physical Tables
+Pre-aggregated physical tables used to power the dashboards with sub-second response times, efficiently updated via `DELETE` and `INSERT` on smaller date batches rather than recreating entirely.
 
-**`mv_esus_br`** (National Level)
+**`agg_esus_br`** (National Level)
 - Aggregates by: `data`
 - Metrics: Total cases, confirmed covid, deaths, recovered, vacccinated, tests.
-- Index: `idx_mv_esus_br_data` (Unique on data).
+- Index: `idx_agg_esus_br_data` (Unique on data).
 
-**`mv_esus_state`** (State Level)
+**`agg_esus_state`** (State Level)
 - Aggregates by: `estado`, `data`
 - Metrics: Same as above.
-- Index: `idx_mv_esus_state_data_est` (Unique on estado, data).
+- Index: `idx_agg_esus_state_data_est` (Unique on estado, data).
 
-**`mv_esus_city`** (Municipal Level)
+**`agg_esus_city`** (Municipal Level)
 - Aggregates by: `municipio`, `estado`, `data`
 - Metrics: Same as above.
-- Index: `idx_mv_esus_city_data_mun` (Unique on municipio, estado, data).
+- Index: `idx_agg_esus_city_data_mun` (Unique on municipio, estado, data).
 
-*These views are automatically refreshed at the end of every ETL run.*
+*These tables are updated incrementally over date bounds within every ETL data load block.*
 
 ## Logs
 - `esus_etl.log`: General info and progress.

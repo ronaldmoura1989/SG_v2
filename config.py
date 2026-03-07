@@ -31,11 +31,15 @@ class Config:
     
     @classmethod
     def get_db_config(cls):
-        """Get database configuration as dict"""
+        """Get database configuration as dict with keepalives for Azure"""
         return {
             'host': cls.DB_HOST,
             'port': cls.DB_PORT,
             'database': cls.DB_NAME,
             'user': cls.DB_USER,
-            'password': cls.DB_PASSWORD
+            'password': cls.DB_PASSWORD,
+            'keepalives': 1,
+            'keepalives_idle': 60,
+            'keepalives_interval': 10,
+            'keepalives_count': 5
         }

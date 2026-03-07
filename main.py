@@ -33,6 +33,7 @@ def parse_arguments():
     parser.add_argument('--start-date', type=str, help='Start date (YYYY-MM-DD) - overrides .env')
     parser.add_argument('--end-date', type=str, help='End date (YYYY-MM-DD) - overrides .env')
     parser.add_argument('--chunk-days', type=int, help='Number of days per chunk (default in config: 30)')
+    parser.add_argument('--no-table-update', action='store_true', help='Skip updating aggregated physical tables')
     
     return parser.parse_args()
 
@@ -54,7 +55,8 @@ def main():
         chunk_days = args.chunk_days if args.chunk_days else Config.CHUNK_DAYS
         successful, failed = run_incremental_etl(
             db_config=db_config,
-            chunk_days=chunk_days
+            chunk_days=chunk_days,
+            update_views=not args.no_table_update
             # end_date defaults to today in run_incremental_etl
         )
     else:
@@ -73,7 +75,8 @@ def main():
             end_date=end_date,
             chunk_days=chunk_days,
             is_incremental=False,
-            drop_table=args.drop_table
+            drop_table=args.drop_table,
+            update_views=not args.no_table_update
         )
     
     if failed:

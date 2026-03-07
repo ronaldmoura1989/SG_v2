@@ -43,7 +43,7 @@ def generate_date_chunks(start_date: str, end_date: str, chunk_days: int = 30):
         current = chunk_end + timedelta(days=1)
 
 
-def run_chunked_etl(db_config: dict, start_date: str, end_date: str, chunk_days: int = 30, is_incremental: bool = False, drop_table: bool = False):
+def run_chunked_etl(db_config: dict, start_date: str, end_date: str, chunk_days: int = 30, is_incremental: bool = False, drop_table: bool = False, update_views: bool = True):
     """
     Run ETL in chunks
     
@@ -65,9 +65,12 @@ def run_chunked_etl(db_config: dict, start_date: str, end_date: str, chunk_days:
     logger.info("Ensuring database table exists...")
     etl.create_table()
     
-    # Create/Ensure materialized views exist
-    logger.info("Ensuring materialized views exist...")
-    etl.create_materialized_views()
+    # Create/Ensure aggregated tables exist
+    if update_views:
+        logger.info("Ensuring aggregated tables exist...")
+        etl.create_aggregated_tables()
+    else:
+        logger.info("Skipping aggregated table creation check as requested.")
     
     chunks = list(generate_date_chunks(start_date, end_date, chunk_days))
     total_chunks = len(chunks)
@@ -99,6 +102,11 @@ def run_chunked_etl(db_config: dict, start_date: str, end_date: str, chunk_days:
                 else:
                     etl.load_data(df)
                 
+                # Incrementally update the aggregated tables for this chunk
+                if update_views:
+                    logger.info("Updating aggregated tables for this chunk...")
+                    etl.update_aggregated_tables(chunk_start, chunk_end)
+
                 successful_chunks += 1
                 logger.info(f"✓ Chunk {idx} completed: {len(records)} records processed")
             else:
@@ -132,14 +140,10 @@ def run_chunked_etl(db_config: dict, start_date: str, end_date: str, chunk_days:
     else:
         logger.info("All chunks processed successfully! 🎉")
         
-    # Refresh materialized views at the very end
-    logger.info("Refreshing materialized views...")
-    etl.refresh_materialized_views()
-    
     return successful_chunks, failed_chunks
 
 
-def run_incremental_etl(db_config: dict, end_date: str = None, chunk_days: int = 30):
+def run_incremental_etl(db_config: dict, end_date: str = None, chunk_days: int = 30, update_views: bool = True):
     """
     Run incremental ETL starting from the last updated date in DB
     """
@@ -168,7 +172,8 @@ def run_incremental_etl(db_config: dict, end_date: str = None, chunk_days: int =
         start_date=start_date,
         end_date=end_date,
         chunk_days=chunk_days,
-        is_incremental=True
+        is_incremental=True,
+        update_views=update_views
     )
 
 

@@ -182,21 +182,21 @@ class ESUSNotificaETL:
         for record in records:
             # Extract main notification data
             transformed = {
-                'id': record.get('id'),
+                'id': self._to_str(record.get('id')),
                 'data_notificacao': self._parse_date(record.get('dataNotificacao')),
                 'data_inicio_sintomas': self._parse_date(record.get('dataInicioSintomas')),
                 'data_encerramento': self._parse_date(record.get('dataEncerramento')),
                 
                 # Patient demographics
                 'sexo': record.get('sexo'),
-                'idade': record.get('idade'),
+                'idade': self._parse_age(record.get('idade')),
                 'raca_cor': record.get('racaCor'),
                 
                 # Location data
                 'estado': record.get('estado'),
                 'municipio': record.get('municipio'),
-                'estado_ibge': record.get('estadoIBGE'),
-                'municipio_ibge': record.get('municipioIBGE'),
+                'estado_ibge': self._to_str(record.get('estadoIBGE')),
+                'municipio_ibge': self._to_str(record.get('municipioIBGE')),
                 'estado_notificacao': record.get('estadoNotificacao'),
                 'municipio_notificacao': record.get('municipioNotificacao'),
                 
@@ -212,12 +212,12 @@ class ESUSNotificaETL:
                 'data_primeira_dose': self._parse_date(record.get('dataPrimeiraDose')),
                 'data_segunda_dose': self._parse_date(record.get('dataSegundaDose')),
                 'data_reforco_dose': self._parse_date(record.get('dataReforcoDose')),
-                'codigo_recebeu_vacina': record.get('codigoRecebeuVacina'),
+                'codigo_recebeu_vacina': self._to_str(record.get('codigoRecebeuVacina')),
                 
                 # Professional data
                 'profissional_saude': record.get('profissionalSaude'),
                 'profissional_seguranca': record.get('profissionalSeguranca'),
-                'cbo': record.get('cbo'),
+                'cbo': self._to_str(record.get('cbo')),
                 
                 # Other
                 'estrangeiro': record.get('estrangeiro'),
@@ -269,6 +269,30 @@ class ESUSNotificaETL:
             return None
         except (ValueError, AttributeError):
             return None
+
+    def _to_str(self, val: Any) -> Any:
+        if val is None:
+            return None
+        return str(val)
+
+    def _parse_age(self, age: Any) -> Any:
+        """Parse and validate age to prevent DB errors"""
+        if age is None:
+            return None
+        try:
+            # Handle string '45.0' or float 45.0
+            age_float = float(age)
+            age_int = int(age_float)
+            
+            # Filter out unrealistic ages which might cause overflow if HUGE
+            if 0 <= age_int <= 150:
+                return age_int
+            else:
+                if age_int < -1 or age_int > 200:
+                    logger.warning(f"Sanitized invalid age: {age}")
+                return None
+        except (ValueError, TypeError):
+            return None
     
     def drop_table(self):
         """Drop the table if it exists"""
@@ -285,42 +309,104 @@ class ESUSNotificaETL:
         finally:
             conn.close()
 
-    def create_materialized_views(self):
-        """Create materialized views from SQL file"""
+    def create_aggregated_tables(self):
+        """Create aggregated physical tables from SQL file"""
         try:
-            with open('materialized_views.sql', 'r') as f:
+            with open('aggregated_tables.sql', 'r') as f:
                 sql_content = f.read()
             
             conn = psycopg2.connect(**self.db_config)
             with conn.cursor() as cur:
                 cur.execute(sql_content)
             conn.commit()
-            logger.info("Materialized views created/refreshed successfully")
+            logger.info("Aggregated tables created successfully")
         except FileNotFoundError:
-            logger.warning("materialized_views.sql file not found. Skipping view creation.")
+            logger.warning("aggregated_tables.sql file not found. Skipping table creation.")
         except Exception as e:
             conn.rollback()
-            logger.error(f"Error creating materialized views: {e}")
+            logger.error(f"Error creating aggregated tables: {e}")
             # Don't raise here to avoid stopping the whole process if views fail?
             # Actually, user requested it, maybe we should log error but proceed if desired.
 
-    def refresh_materialized_views(self):
-        """Refresh all materialized views concurrently"""
-        refresh_sql = """
-        REFRESH MATERIALIZED VIEW CONCURRENTLY mv_esus_br;
-        REFRESH MATERIALIZED VIEW CONCURRENTLY mv_esus_state;
-        REFRESH MATERIALIZED VIEW CONCURRENTLY mv_esus_city;
+    def update_aggregated_tables(self, start_date: str, end_date: str):
+        """Update aggregated tables incrementally for a specific date range"""
+        update_br_sql = f"""
+        DELETE FROM agg_esus_br WHERE data BETWEEN '{start_date}' AND '{end_date}';
+        INSERT INTO agg_esus_br
+        SELECT
+            DATE(data_notificacao) as data,
+            COUNT(*) as total,
+            COUNT(*) FILTER (WHERE classificacao_final ILIKE 'Confirmado%') as covid,
+            COUNT(*) FILTER (WHERE sexo ILIKE 'Feminino') as female,
+            COUNT(*) FILTER (WHERE evolucao_caso ILIKE 'Óbito') as deaths,
+            COUNT(*) FILTER (WHERE tipo_teste IS NOT NULL) as tested,
+            COUNT(*) FILTER (WHERE codigo_recebeu_vacina IS NOT NULL) as vaccinated,
+            COUNT(*) FILTER (WHERE codigo_recebeu_vacina = '1') as dose_1,
+            COUNT(*) FILTER (WHERE codigo_recebeu_vacina = '2') as dose_2,
+            COUNT(*) FILTER (WHERE codigo_recebeu_vacina IN ('3','4','5','6','7','8','9')) as dose_3,
+            AVG(idade) as avg_age,
+            STDDEV(idade) as std_age
+        FROM esus_notifica
+        WHERE data_notificacao IS NOT NULL AND data_notificacao >= '{start_date}' AND data_notificacao <= '{end_date}'
+        GROUP BY 1;
+        """
+        
+        update_state_sql = f"""
+        DELETE FROM agg_esus_state WHERE data BETWEEN '{start_date}' AND '{end_date}';
+        INSERT INTO agg_esus_state
+        SELECT
+            DATE(data_notificacao) as data,
+            estado,
+            COUNT(*) as total,
+            COUNT(*) FILTER (WHERE classificacao_final ILIKE 'Confirmado%') as covid,
+            COUNT(*) FILTER (WHERE sexo ILIKE 'Feminino') as female,
+            COUNT(*) FILTER (WHERE evolucao_caso ILIKE 'Óbito') as deaths,
+            COUNT(*) FILTER (WHERE tipo_teste IS NOT NULL) as tested,
+            COUNT(*) FILTER (WHERE codigo_recebeu_vacina IS NOT NULL) as vaccinated,
+            COUNT(*) FILTER (WHERE codigo_recebeu_vacina = '1') as dose_1,
+            COUNT(*) FILTER (WHERE codigo_recebeu_vacina = '2') as dose_2,
+            COUNT(*) FILTER (WHERE codigo_recebeu_vacina IN ('3','4','5','6','7','8','9')) as dose_3,
+            AVG(idade) as avg_age,
+            STDDEV(idade) as std_age
+        FROM esus_notifica
+        WHERE data_notificacao IS NOT NULL AND estado IS NOT NULL AND data_notificacao >= '{start_date}' AND data_notificacao <= '{end_date}'
+        GROUP BY 1, 2;
+        """
+        
+        update_city_sql = f"""
+        DELETE FROM agg_esus_city WHERE data BETWEEN '{start_date}' AND '{end_date}';
+        INSERT INTO agg_esus_city
+        SELECT
+            DATE(data_notificacao) as data,
+            municipio,
+            estado,
+            COUNT(*) as total,
+            COUNT(*) FILTER (WHERE classificacao_final ILIKE 'Confirmado%') as covid,
+            COUNT(*) FILTER (WHERE sexo ILIKE 'Feminino') as female,
+            COUNT(*) FILTER (WHERE evolucao_caso ILIKE 'Óbito') as deaths,
+            COUNT(*) FILTER (WHERE tipo_teste IS NOT NULL) as tested,
+            COUNT(*) FILTER (WHERE codigo_recebeu_vacina IS NOT NULL) as vaccinated,
+            COUNT(*) FILTER (WHERE codigo_recebeu_vacina = '1') as dose_1,
+            COUNT(*) FILTER (WHERE codigo_recebeu_vacina = '2') as dose_2,
+            COUNT(*) FILTER (WHERE codigo_recebeu_vacina IN ('3','4','5','6','7','8','9')) as dose_3,
+            AVG(idade) as avg_age,
+            STDDEV(idade) as std_age
+        FROM esus_notifica
+        WHERE data_notificacao IS NOT NULL AND municipio IS NOT NULL AND data_notificacao >= '{start_date}' AND data_notificacao <= '{end_date}'
+        GROUP BY 1, 2, 3;
         """
         conn = psycopg2.connect(**self.db_config)
         try:
             with conn.cursor() as cur:
-                cur.execute(refresh_sql)
+                cur.execute(update_br_sql)
+                cur.execute(update_state_sql)
+                cur.execute(update_city_sql)
             conn.commit()
-            logger.info("Materialized views refreshed successfully")
+            logger.info(f"Aggregated tables incrementally updated for {start_date} to {end_date}")
         except Exception as e:
             conn.rollback()
-            logger.error(f"Error refreshing materialized views: {e}")
-            # Non-critical, just log
+            logger.error(f"Error updating aggregated tables: {e}")
+            raise
         finally:
             conn.close()
 
@@ -434,7 +520,7 @@ class ESUSNotificaETL:
         
         # Replace NaN with None for SQL compatibility
         df = df.replace({pd.NaT: None})
-        df = df.where(pd.notnull(df), None)
+        df = df.astype(object).where(pd.notnull(df), None)
         
         conn = psycopg2.connect(**self.db_config)
         
@@ -515,7 +601,7 @@ class ESUSNotificaETL:
         
         # Replace NaN with None for SQL compatibility
         df = df.replace({pd.NaT: None})
-        df = df.where(pd.notnull(df), None)
+        df = df.astype(object).where(pd.notnull(df), None)
         
         conn = psycopg2.connect(**self.db_config)
         
@@ -545,8 +631,22 @@ class ESUSNotificaETL:
                     batch = df.iloc[i:i + batch_size]
                     values = [tuple(row) for row in batch.values]
                     
-                    execute_values(cur, insert_query, values)
-                    conn.commit()
+                    try:
+                        execute_values(cur, insert_query, values)
+                        conn.commit()
+                    except psycopg2.Error as e:
+                        conn.rollback()
+                        logger.error(f"Batch failed: {e}. Investigating row by row.")
+                        # Find the failing row
+                        for r_idx, v_tuple in enumerate(values):
+                            try:
+                                execute_values(cur, insert_query, [v_tuple])
+                                conn.commit()
+                            except psycopg2.Error as e2:
+                                conn.rollback()
+                                logger.error(f"Failing row index {r_idx}: {v_tuple}")
+                                logger.error(f"Error: {e2}")
+                                raise
                     
                     batch_num = (i // batch_size) + 1
                     logger.info(f"Loaded incremental batch {batch_num}/{total_batches}")
